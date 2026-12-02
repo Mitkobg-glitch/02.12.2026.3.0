@@ -1,11 +1,12 @@
+import os
 import pandas as pd
 import streamlit as st
-import torch
-from transformers import AutoModelForCausalLM, AutoTokenizer
+from google import genai
 
 st.set_page_config(page_title="Помощник на учители", layout="wide")
 st.title("Помощник на учители")
 
+# Инициализация на състоянието
 if "lessons" not in st.session_state:
     st.session_state.lessons = []
 
@@ -16,86 +17,23 @@ if "chat_history" not in st.session_state:
     st.session_state.chat_history = [
         {
             "role": "assistant",
-            "content": "Здравейте! Питайте ме за каквото пожелаете — уроци, задачи, обяснения, ученици, оценки или общи въпроси.",
+            "content": "Здравейте! Аз съм вашият умeн помощник. Можете да ме питате за абсолютно всичко — факти, исторически събития, задачи, планове за уроци, тестове или анализ на въведените оценки!",
         }
     ]
 
+tab1, tab2, tab3 = st.tabs(["📚 Уроци", "🎓 Ученици и оценки", "🤖 Чатбот"])
 
-@st.cache_resource(show_spinner="Зареждане на локалния модел за чатбота...")
-def load_local_bot():
-    model_name = "Qwen/Qwen2.5-0.5B-Instruct"
-    tokenizer = AutoTokenizer.from_pretrained(model_name)
-    model = AutoModelForCausalLM.from_pretrained(
-        model_name,
-        torch_dtype=torch.float32,
-    )
-    model.eval()
-    return tokenizer, model
-
-
-def generate_local_reply(user_message: str, lessons: list, grades: list) -> str:
-    tokenizer, model = load_local_bot()
-
-    context_parts = []
-    if lessons:
-        recent_lessons = ", ".join(
-            [f"{x['Клас']} {x['Предмет']}: {x['Тема']}" for x in lessons[-5:]]
-        )
-        context_parts.append(f"Последни въведени уроци: {recent_lessons}.")
-    if grades:
-        df_g = pd.DataFrame(grades)
-        avg_val = round(df_g["Оценка"].mean(), 2)
-        context_parts.append(
-            f"Въведени оценки: {len(grades)} броя, общ среден успех: {avg_val}."
-        )
-
-    context_text = " ".join(context_parts) if context_parts else "Няма въведени данни още."
-
-    messages = [
-        {
-            "role": "system",
-            "content": (
-                "Ти си полезен помощник за учители. Отговаряй ясно, полезно и директно "
-                "на въпроса на потребителя, независимо от темата. "
-                f"Контекст от системата: {context_text}"
-            ),
-        },
-        {"role": "user", "content": user_message},
-    ]
-
-    prompt_text = tokenizer.apply_chat_template(
-        messages,
-        tokenize=False,
-        add_generation_prompt=True,
-    )
-    inputs = tokenizer([prompt_text], return_tensors="pt")
-
-    with torch.no_grad():
-        outputs = model.generate(
-            **inputs,
-            max_new_tokens=300,
-            do_sample=True,
-            temperature=0.7,
-            top_p=0.9,
-        )
-
-    new_tokens = outputs[0][inputs["input_ids"].shape[1] :]
-    reply = tokenizer.decode(new_tokens, skip_special_tokens=True).strip()
-    return reply if reply else "Не успях да генерирам отговор. Опитайте да формулирате въпроса по друг начин."
-
-
-tab1, tab2, tab3 = st.tabs(["Уроци", "Ученици и оценки", "Чатбот"])
-
+# --- РАЗДЕЛ 1: УРОЦИ ---
 with tab1:
     st.header("Въвеждане на уроци")
 
     with st.form("lesson_form", clear_on_submit=True):
         col1, col2 = st.columns(2)
         with col1:
-            subject = st.text_input("Предмет", placeholder="Напр. Математика, Информатика, История")
+            subject = st.text_input("Предмет", placeholder="Напр. Математика, История, Български език")
             grade_level = st.text_input("Клас", placeholder="Напр. 9.а")
         with col2:
-            topic = st.text_input("Тема на урока", placeholder="Напр. Линейни функции")
+            topic = st.text_input("Тема на урока", placeholder="Напр. Възраждане")
             lesson_date = st.date_input("Дата")
 
         notes = st.text_area("Бележки / цели на урока", placeholder="Кратък план, домашна или важни акценти...")
@@ -112,7 +50,7 @@ with tab1:
                         "Бележки": notes.strip(),
                     }
                 )
-                st.success("Урокът е добавен!")
+                st.success("Урокът е добавен успешно!")
             else:
                 st.warning("Моля, въведете поне предмет и тема на урока.")
 
@@ -122,6 +60,7 @@ with tab1:
     else:
         st.info("Все още няма въведени уроци.")
 
+# --- РАЗДЕЛ 2: УЧЕНИЦИ И ОЦЕНКИ ---
 with tab2:
     st.header("Въвеждане на ученици и оценки")
 
@@ -175,28 +114,70 @@ with tab2:
     else:
         st.info("Все още няма въведени оценки.")
 
+# --- РАЗДЕЛ 3: ЧАТБОТ ---
 with tab3:
-    st.header("Чатбот помощник")
+    st.header("🤖 Умен AI Чатбот")
+
+    col_btn, _ = st.columns([1, 4])
+    with col_btn:
+        if st.button("🗑️ Изчисти чата"):
+            st.session_state.chat_history = [
+                {"role": "assistant", "content": "Чатьт е изчистен. С какво мога да ви помогна?"}
+            ]
+            st.rerun()
 
     for msg in st.session_state.chat_history:
         with st.chat_message(msg["role"]):
             st.write(msg["content"])
 
-    user_prompt = st.chat_input("Напишете каквото искате да попитате...")
+    user_prompt = st.chat_input("Попитайте за факти (напр. кога е роден Васил Левски), задачи, тестове...")
 
     if user_prompt:
         st.session_state.chat_history.append({"role": "user", "content": user_prompt})
         with st.chat_message("user"):
             st.write(user_prompt)
 
-        try:
-            reply = generate_local_reply(
-                user_prompt,
-                st.session_state.lessons,
-                st.session_state.grades,
+        # Търси API ключ от системните настройки или временно въведен ключ
+        api_key = os.getenv("GEMINI_API_KEY", "")
+
+        if not api_key:
+            reply = (
+                "⚠️ **Не е намерен Gemini API ключ!**\n\n"
+                "За да знае ботът абсолютно всичко (история, общи знания, задачи):\n"
+                "1. Вземете безплатен ключ от Google AI Studio.\n"
+                "2. Добавете го в Streamlit Secrets като `GEMINI_API_KEY`."
             )
-        except Exception as e:
-            reply = f"Грешка при генериране на отговор с локалния модел: {e}"
+        else:
+            try:
+                # Подготовка на контекст от въведените данни в приложението
+                lessons_summary = (
+                    f"Въведени уроци ({len(st.session_state.lessons)}): {st.session_state.lessons}"
+                    if st.session_state.lessons
+                    else "Няма въведени уроци."
+                )
+                grades_summary = (
+                    f"Въведени оценки ({len(st.session_state.grades)}): {st.session_state.grades}"
+                    if st.session_state.grades
+                    else "Няма въведени оценки."
+                )
+
+                system_instruction = (
+                    "Ти си универсален, изключително умен асистент за учители на български език. "
+                    "Знаеш цялата световна история, наука, математика, общи знания и педагогика. "
+                    "Отговаряй винаги точно, вярно и изчерпателно.\n\n"
+                    f"Текущи данни от учителското приложение:\n"
+                    f"- {lessons_summary}\n"
+                    f"- {grades_summary}\n"
+                )
+
+                client = genai.Client(api_key=api_key)
+                response = client.models.generate_content(
+                    model="gemini-2.5-flash",
+                    contents=f"{system_instruction}\nВъпрос: {user_prompt}",
+                )
+                reply = response.text or "Не успях да генерирам отговор."
+            except Exception as e:
+                reply = f"Възникна грешка: {e}"
 
         st.session_state.chat_history.append({"role": "assistant", "content": reply})
         with st.chat_message("assistant"):
